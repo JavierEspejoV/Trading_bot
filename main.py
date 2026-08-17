@@ -5,17 +5,6 @@ import requests
 from flask import Flask
 from google import genai
 
-# ==================== SERVIDOR WEB ====================
-app = Flask(__name__)
-
-@app.route('/')
-def home():
-    return "Trading Bot Activo y Operando 24/7", 200
-
-def run_web():
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
-
 # ==================== CONFIGURACIÓN ====================
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
@@ -30,16 +19,16 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 def enviar_alerta_telegram(mensaje):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = {
-        "chat_id": str(TELEGRAM_CHAT_ID),
+        "chat_id": str(TELEGRAM_CHAT_ID).strip(),
         "text": mensaje
     }
     try:
         r = requests.post(url, json=payload, timeout=15)
-        print(f"Telegram status: {r.status_code}")
+        print(f"--> ESTADO TELEGRAM: {r.status_code} | Respuesta: {r.text}")
     except Exception as e:
-        print(f"Error de red enviando a Telegram: {e}")
+        print(f"--> ERROR DE RED TELEGRAM: {e}")
 
-# ==================== TWELVE DATA (VELAS OHLC) ====================
+# ==================== TWELVE DATA ====================
 def obtener_velas_ohlc(symbol, interval="1h", outputsize=24):
     url = f"https://api.twelvedata.com/time_series?symbol={symbol}&interval={interval}&outputsize={outputsize}&apikey={TWELVE_DATA_API_KEY}"
     try:
@@ -47,13 +36,13 @@ def obtener_velas_ohlc(symbol, interval="1h", outputsize=24):
         if "values" in res:
             return res["values"]
         else:
-            print(f"Aviso Twelve Data ({symbol}): {res.get('message', 'Error desconocido')}")
+            print(f"Aviso Twelve Data ({symbol}): {res.get('message', 'Sin datos')}")
             return None
     except Exception as e:
-        print(f"Error de conexion Twelve Data: {e}")
+        print(f"Error Twelve Data: {e}")
         return None
 
-# ==================== MOTOR DE ANÁLISIS TÉCNICO ====================
+# ==================== ANÁLISIS TÉCNICO ====================
 def analizar_mercado(par):
     velas_1h = obtener_velas_ohlc(par, interval="1h", outputsize=24)
     if not velas_1h:
@@ -68,26 +57,24 @@ def analizar_mercado(par):
     prompt = f"""
     Eres un analista cuantitativo e institucional senior de Forex para Swing Trading.
     Par analizado: {par}
-    Precio actual (Spot/Cierre reciente): {precio_actual}
+    Precio actual: {precio_actual}
     
     Historial de velas H1 recientes (OHLC):
     {historial_texto}
 
     Instrucciones:
-    1. Analiza la estructura de mercado, zonas de soporte/resistencia institucional y rechazos de mecha (liquidez).
-    2. Determina si existe una oportunidad técnica clara de entrada con ratio Riesgo:Beneficio >= 1:2.
-    3. Si la hay, genera una orden pendiente con este formato exacto:
-
+    1. Analiza estructura técnica institucional, soportes/resistencias y rechazos de mecha.
+    2. Si existe oportunidad con ratio R:B >= 1:2, genera la orden con este formato:
     PAR: {par}
-    JUSTIFICACIÓN: (Máximo 2 líneas resumiendo estructura técnica y acción del precio)
+    JUSTIFICACIÓN: (Máximo 2 líneas)
     TIPO: (Buy Limit / Sell Limit / Buy Stop / Sell Stop)
-    EP: (Precio de Entrada)
+    EP: (Precio Entrada)
     SL: (Stop Loss)
     TP1: (Take Profit 1)
     TP2: (Take Profit 2)
     RR: (Ratio R:B)
 
-    Si no hay confluencia técnica clara en este momento, responde únicamente con la palabra: ESPERAR
+    Si no hay confluencia clara, responde únicamente con la palabra: ESPERAR
     """
 
     try:
@@ -97,31 +84,41 @@ def analizar_mercado(par):
         )
         return response.text
     except Exception as e:
-        print(f"Error consultando Gemini: {e}")
+        print(f"Error Gemini: {e}")
         return None
 
-# ==================== BUCLE DE MONITOREO ====================
+# ==================== BUCLE EN SEGUNDO PLANO ====================
 def bucle_trading():
-    time.sleep(5)
-    enviar_alerta_telegram("🚀 Trading Bot Conectado\nDatos institucionales de Twelve Data integrados.\nMonitoreo cada 15 min activo.")
-    
+    time.sleep(10)
     while True:
         try:
-            print("Iniciando escaneo institucional de Forex...")
+            print("--- Iniciando ciclo de escaneo Forex ---")
             for par in PARES:
-                resultado = analizar_mercado(par)
-                if resultado and "ESPERAR" not in resultado.upper():
-                    enviar_alerta_telegram(resultado)
+                res = analizar_mercado(par)
+                if res and "ESPERAR" not in res.upper():
+                    enviar_alerta_telegram(res)
                 time.sleep(2)
-            
-            # Intervalo de 15 minutos (900 segundos)
-            time.sleep(900)
+            time.sleep(900)  # 15 minutos
         except Exception as e:
-            print(f"Error en ciclo: {e}")
+            print(f"Error en bucle: {e}")
             time.sleep(60)
 
-# ==================== EJECUCIÓN ====================
+# ==================== SERVIDOR WEB ====================
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "Trading Bot Activo y Operando 24/7", 200
+
 if __name__ == "__main__":
+    # 1. Enviar mensaje de prueba directo antes de levantar el servidor
+    print("--> Enviando mensaje inicial de arranque...")
+    enviar_alerta_telegram("🚀 Trading Bot Conectado\nDatos institucionales de Twelve Data integrados.\nMonitoreo activo cada 15 min.")
+    
+    # 2. Iniciar el hilo de escaneo recurrente
     hilo = threading.Thread(target=bucle_trading, daemon=True)
     hilo.start()
-    run_web()
+    
+    # 3. Iniciar el servidor web de Render
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
