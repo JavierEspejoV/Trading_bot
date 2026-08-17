@@ -1,9 +1,23 @@
 import os
+import time
+import threading
 import requests
 import yfinance as yf
+from flask import Flask
 from google import genai
 
-# ==================== CONFIGURACIÓN SEGURA ====================
+# ==================== SERVIDOR WEB PARA RENDER ====================
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "Trading Bot Activo y Operando 24/7", 200
+
+def run_web():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+
+# ==================== CONFIGURACIÓN ====================
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -13,7 +27,18 @@ PARES = ["EURUSD=X", "JPY=X", "EURGBP=X"]
 # Cliente Gemini
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# ==================== ANÁLISIS DE MERCADO ====================
+def enviar_alerta_telegram(mensaje):
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": str(TELEGRAM_CHAT_ID),
+        "text": mensaje
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=10)
+        print(f"Respuesta Telegram: {r.status_code} - {r.text}")
+    except Exception as e:
+        print(f"Error de red enviando a Telegram: {e}")
+
 def analizar_mercado(ticker):
     datos = yf.download(ticker, period="5d", interval="1h", progress=False)
     if datos.empty:
@@ -54,21 +79,27 @@ def analizar_mercado(ticker):
         print(f"Error consultando Gemini: {e}")
         return None
 
-# ==================== ENVÍO TELEGRAM ====================
-def enviar_alerta_telegram(mensaje):
-    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": mensaje
-    }
-    try:
-        requests.post(url, json=payload)
-    except Exception as e:
-        print(f"Error enviando a Telegram: {e}")
+# ==================== BUCLE DE MONITOREO ====================
+def bucle_trading():
+    time.sleep(3)
+    enviar_alerta_telegram("🚀 Trading Bot En Línea\nMonitoreo institucional de EUR/USD, USD/JPY y EUR/GBP activo.")
+    
+    while True:
+        try:
+            print("Escaneando pares de Forex...")
+            for par in PARES:
+                resultado = analizar_mercado(par)
+                if resultado and "ESPERAR" not in resultado.upper():
+                    enviar_alerta_telegram(resultado)
+            
+            # Pausa de 15 minutos (900 segundos)
+            time.sleep(900)
+        except Exception as e:
+            print(f"Error en ciclo: {e}")
+            time.sleep(60)
 
-# ==================== EJECUCIÓN PRINCIPAL ====================
+# ==================== EJECUCIÓN ====================
 if __name__ == "__main__":
-    print("Iniciando conexión con Telegram y Gemini...")
-    mensaje_inicio = "🚀 Trading Bot Conectado Exitosamente\nMonitoreo institucional de EUR/USD, USD/JPY y EUR/GBP activo."
-    enviar_alerta_telegram(mensaje_inicio)
-    print("Mensaje de prueba enviado a Telegram.")
+    hilo = threading.Thread(target=bucle_trading, daemon=True)
+    hilo.start()
+    run_web()
